@@ -1,7 +1,7 @@
 //! Sound banks (VAB) to WAV, and disc streams (XA music, STR video) encoded by ffmpeg.
 use crate::disc::*;
 use anyhow::{Context, Result, ensure};
-use ok_converter_common::psx::decode_xa;
+use ok_converter_common::psx::{Pcm, decode_xa};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -133,23 +133,30 @@ fn ffmpeg(input: &[u8], args: &[&str]) -> Result<Vec<u8>> {
     Ok(result.stdout)
 }
 
-/// The music of each XA channel as Ogg Opus, without the silence that pads the channels to equal length.
-pub fn music(sectors: &[u8]) -> Result<Vec<(u8, Vec<u8>)>> {
+/// The sectors of each XA channel.
+pub fn channels(sectors: &[u8]) -> Result<BTreeMap<u8, Vec<Vec<u8>>>> {
     let mut channels: BTreeMap<u8, Vec<Vec<u8>>> = BTreeMap::new();
     for s in sectors.as_chunks::<SECTOR>().0.iter().filter(|s| s[18] & 4 != 0) {
         channels.entry(s[17]).or_default().push(s.to_vec());
     }
     ensure!(!channels.is_empty(), "no audio sectors");
-    let encoded: Result<Vec<_>> = channels
+    Ok(channels)
+}
+
+/// A channel's music without the silence that pads the channels to equal length; `None` if it is all silence.
+pub fn track(sectors: &[Vec<u8>]) -> Result<Option<Pcm>> {
+    let mut pcm = decode_xa(sectors)?;
+    pcm.samples.truncate(trim(&pcm.samples, pcm.channels as usize).len());
+    Ok((pcm.samples.len() >= pcm.rate as usize / 2).then_some(pcm))
+}
+
+/// The music of each XA channel as Ogg Opus.
+pub fn music(sectors: &[u8]) -> Result<Vec<(u8, Vec<u8>)>> {
+    let encoded: Result<Vec<_>> = channels(sectors)?
         .into_par_iter()
         .map(|(channel, sectors)| {
-            let pcm = decode_xa(&sectors)?;
-            let samples = trim(&pcm.samples, pcm.channels as usize);
-            // Some channels hold nothing but silence.
-            if samples.len() < pcm.rate as usize / 2 {
-                return Ok(None);
-            }
-            let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let Some(pcm) = track(&sectors)? else { return Ok(None) };
+            let bytes: Vec<u8> = pcm.samples.iter().flat_map(|v| v.to_le_bytes()).collect();
             let (rate, count) = (pcm.rate.to_string(), pcm.channels.to_string());
             let input = ["-f", "s16le", "-ar", &rate, "-ac", &count, "-i", "pipe:0"];
             let output = ["-c:a", "libopus", "-b:a", "128k", "-fflags", "+bitexact", "-f", "ogg", "pipe:1"];
