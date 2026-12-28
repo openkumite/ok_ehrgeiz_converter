@@ -26,6 +26,13 @@ A fighter's second glTF scene, `alternate parts`, holds the hands and accessorie
 
 The output does not depend on `--jobs`, but the bytes of an MP4 can differ between runs (its pictures and sound do not).
 
+## For a game pak
+
+The library's `pack` writes only the files and the motions a game asks for, and needs no ffmpeg: a fighter's GLB then
+also holds the shared motions, on that fighter's own skeleton, and the music is FLAC (`music/FILE_CHANNEL.flac`). It runs
+on one thread too, so it works under WASI. The movies are not part of it.
+[ok_ehrgeiz_pak_builder](https://github.com/openkumite/ok_ehrgeiz_pak_builder) uses it.
+
 ## The modules (`src/`)
 
 | Module | What it reads |
@@ -35,6 +42,7 @@ The output does not depend on `--jobs`, but the bytes of an MP4 can differ betwe
 | `mesh`, `vram` | the models' command lists; TIM pictures and texture lists in a copy of video memory |
 | `motion`, `pose` | the fighters' motions (prefix codes, curves) and the skeleton with its reaching limbs |
 | `quest` | the quest mode's models, skeletons, blended joints and motions |
+| `pack` | the part of the conversion for a game pak |
 | `fighter`, `scene`, `glb` | the glTF writer and what goes through it |
 | `bundle` | the search for pictures and small models in the nested, undocumented bundles |
 | `audio` | VAB sound banks; XA music (ok_converter_common's decoder) and STR movies, encoded by ffmpeg |

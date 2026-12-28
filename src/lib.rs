@@ -1,5 +1,5 @@
 //! Converts the PlayStation disc of Ehrgeiz: God Bless the Ring (USA, SLUS-00809) into glTF, PNG, Ogg Opus, WAV and MP4,
-//! with a browser viewer: [`convert`]. docs/converter.md describes the output and the modules.
+//! with a browser viewer: [`convert`]; or only what a game needs: [`pack`]. docs/converter.md describes the output and the modules.
 
 mod audio;
 mod bundle;
@@ -9,11 +9,14 @@ mod glb;
 mod ken;
 mod mesh;
 mod motion;
+mod pack;
 mod pose;
 mod quest;
 mod scene;
 pub mod serve;
 mod vram;
+
+pub use pack::{Wanted, pack};
 
 use anyhow::{Context, Result, ensure};
 use disc::*;
@@ -67,6 +70,7 @@ const COSTUMES: u32 = 0x800e_6f50;
 const WEAPON_TEXTURES: u32 = 0x800e_8194;
 const MOTION_BANKS: u32 = 0x800e_7de4;
 const VOICE_BANKS: u32 = 0x800e_58d8;
+const ARENA_FILES: u32 = 0x800e_5a20;
 
 /// Quest skeletons and the motion banks made for them, matched by motion names and joint counts: the disc has no table for this.
 const QUEST_BANKS: [(&str, &str, &[usize]); 26] = [
@@ -147,9 +151,9 @@ pub fn convert(ctx: &Ctx, data: &dyn DiscFile) -> Result<()> {
                 jobs.push((
                     label.clone(),
                     Box::new(move || {
-                        let mut motions = fighter_motions(&all[bank], None, tables, "Move")?;
+                        let mut motions = fighter_motions(&all[bank], None, tables, "Move", &|_| true)?;
                         // A second, smaller bank per character.
-                        motions.extend(fighter_motions(&all[312 + c], None, tables, "Extra")?);
+                        motions.extend(fighter_motions(&all[312 + c], None, tables, "Extra", &|_| true)?);
                         let path = format!(
                             "models/fighters/{c:02}_{}_{}{}.glb",
                             slug(name),
@@ -177,9 +181,8 @@ pub fn convert(ctx: &Ctx, data: &dyn DiscFile) -> Result<()> {
         }
     }
     jobs.push(("shared motions".into(), Box::new(move || {
-        let overflow = |i: usize| (4 + i * 4 + 4 <= all[331].len()).then(|| u32le(&all[331], 4 + i * 4) as usize).and_then(|o| all[332].get(o..));
-        let mut motions = fighter_motions(&all[293], Some(&overflow), tables, "Shared")?;
-        motions.extend(fighter_motions(&all[330], None, tables, "Extra")?);
+        let mut motions = shared_motions(all, tables, &|_| true)?;
+        motions.extend(fighter_motions(&all[330], None, tables, "Extra", &|_| true)?);
         save("models/fighters/shared_motions.glb", &fighter::glb(exe, 1, &all[126], &motions)?)?;
         Ok(vec![json!({"tab": "models", "group": "Fighters", "name": "Motions shared by all fighters", "file": "models/fighters/shared_motions.glb"})])
     })));
@@ -237,20 +240,14 @@ pub fn convert(ctx: &Ctx, data: &dyn DiscFile) -> Result<()> {
     // Arenas. The second list is the variant used by the other game modes.
     // Left out: 335, 337 and 351 have no textures on the disc, 352 and 353 are unfinished rooms.
     let mut seen = HashSet::from([335, 337, 351, 352, 353]);
-    for (list, suffix) in [(0x800e_5a20u32, ""), (0x800e_5a20 + 23 * 4, "b")] {
+    for (list, suffix) in [(ARENA_FILES, ""), (ARENA_FILES + 23 * 4, "b")] {
         for id in 0..23 {
             let f = u32le(exe.at(list), id * 4) as usize;
             if !(334..370).contains(&f) || !seen.insert(f) {
                 continue;
             }
             jobs.push((format!("arena {f}"), Box::new(move || {
-                let mut v = Vram::new();
-                // Arena 334 borrows textures from the common set.
-                if f == 334 { load_tims(&all[367], &mut v)?; }
-                load_tims(&all[f], &mut v)?;
-                let s = sections(&all[f])?;
-                let objects: Vec<_> = s.iter().enumerate().map(|(i, d)| (format!("object{i:02}"), *d)).collect();
-                let Some(g) = scene::glb(&objects, &v, false)? else { return Ok(vec![]) };
+                let Some(g) = arena(all, f)? else { return Ok(vec![]) };
                 let path = format!("arenas/arena_{id:02}{suffix}.glb");
                 save(&path, &g)?;
                 Ok(vec![json!({"tab": "arenas", "group": "Fighting arenas", "name": format!("Arena {id:02}{suffix} {}", ARENAS.iter().find(|a| a.0 == id).map_or("", |a| a.1)).trim_end(), "file": path})])
@@ -276,7 +273,7 @@ pub fn convert(ctx: &Ctx, data: &dyn DiscFile) -> Result<()> {
     let bundles = all
         .iter()
         .enumerate()
-        .filter(|(i, _)| !matches!(i, 120..=369 | 379..=406 | 466..=499))
+        .filter(|(i, _)| fight_bundle(*i))
         .map(|(i, d)| ("fight", i, d))
         .chain(
             rpg.iter()
@@ -356,7 +353,7 @@ pub fn convert(ctx: &Ctx, data: &dyn DiscFile) -> Result<()> {
                 users.join(", ")
             };
             jobs.push((format!("sounds {group}"), Box::new(move || sounds.iter().map(|s| {
-                let path = format!("sfx/{set}_{:02}/{:02}_{:03}_{}.wav", n + 1, s.program, s.note, s.rate);
+                let path = sound_path(set, n, s);
                 save(&path, &audio::wav(s))?;
                 Ok(json!({"tab": "sfx", "group": group, "name": format!("Program {}, note {}", s.program, s.note), "file": path, "info": format!("{:.2} s", s.samples.len() as f64 / s.rate as f64)}))
             }).collect())));
@@ -455,6 +452,27 @@ fn slug(s: &str) -> String {
     s.to_lowercase().replace(' ', "_")
 }
 
+/// The files of the fighting mode that are searched for pictures: the others are models, motions and sounds.
+fn fight_bundle(i: usize) -> bool {
+    !matches!(i, 120..=369 | 379..=406 | 466..=499)
+}
+
+fn sound_path(set: &str, bank: usize, s: &audio::Sound) -> String {
+    format!("sfx/{set}_{:02}/{:02}_{:03}_{}.wav", bank + 1, s.program, s.note, s.rate)
+}
+
+fn arena(all: &[Vec<u8>], f: usize) -> Result<Option<Vec<u8>>> {
+    let mut v = Vram::new();
+    // Arena 334 borrows textures from the common set.
+    if f == 334 {
+        load_tims(&all[367], &mut v)?;
+    }
+    load_tims(&all[f], &mut v)?;
+    let objects: Vec<_> =
+        sections(&all[f])?.into_iter().enumerate().map(|(i, d)| (format!("object{i:02}"), d)).collect();
+    scene::glb(&objects, &v, false)
+}
+
 fn load_tims(d: &[u8], v: &mut Vram) -> Result<()> {
     let mut o = 0;
     while o + 20 <= d.len() {
@@ -474,11 +492,24 @@ fn fighter_motions<'a>(
     overflow: Option<&dyn Fn(usize) -> Option<&'a [u8]>>,
     t: &motion::Tables,
     name: &str,
+    keep: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<(String, motion::Motion)>> {
     motion::bank(file)?
         .into_iter()
         .enumerate()
-        .filter(|(_, d)| !d.is_empty())
-        .map(|(i, d)| Ok((format!("{name} {i:03}"), motion::decode(d, overflow.and_then(|o| o(i)), t)?.0)))
+        .map(|(i, d)| (i, format!("{name} {i:03}"), d))
+        .filter(|(_, name, d)| !d.is_empty() && keep(name))
+        .map(|(i, name, d)| Ok((name, motion::decode(d, overflow.and_then(|o| o(i)), t)?.0)))
         .collect()
+}
+
+fn shared_motions(
+    all: &[Vec<u8>],
+    t: &motion::Tables,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(String, motion::Motion)>> {
+    let overflow = |i: usize| {
+        (4 + i * 4 + 4 <= all[331].len()).then(|| u32le(&all[331], 4 + i * 4) as usize).and_then(|o| all[332].get(o..))
+    };
+    fighter_motions(&all[293], Some(&overflow), t, "Shared", keep)
 }
