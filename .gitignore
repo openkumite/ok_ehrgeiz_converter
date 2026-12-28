@@ -1,0 +1,22 @@
+/target
+
+# Disc images and dumps (copyrighted game data)
+*.bin
+*.cue
+*.iso
+*.img
+*.chd
+*.ecm
+*.pbp
+*.zip
+SLUS_*
+*.EXE
+*.XA
+*.STR
+
+# Converted game data
+/assets_ehrgeiz
+/out
+
+.DS_Store
+.claude/worktrees/

@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ehrgeiz asset viewer</title>
+<link rel="icon" href="data:,">
+<script type="importmap">{"imports": {"three": "./vendor/three.module.js"}}</script>
+<style>
+:root { color-scheme: dark; --bg: #14161b; --panel: #1c1f27; --line: #323743; --text: #e9e7e1; --dim: #a3a8b5; --hot: #ff8a3c; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: grid; grid-template: auto 1fr / 300px 1fr; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+header { grid-column: 1 / -1; display: flex; gap: 20px; align-items: center; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
+h1 { font-size: 15px; font-weight: 700; margin: 0; white-space: nowrap; }
+nav { display: flex; }
+button, select, input { font: inherit; color: inherit; background: #262a34; border: 1px solid var(--line); border-radius: 4px; padding: 5px 9px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--dim); }
+:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
+nav button { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 13px 12px 10px; color: var(--dim); white-space: nowrap; }
+nav button[aria-selected=true] { color: var(--text); border-color: var(--hot); }
+nav small { opacity: .75; }
+aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+aside input { margin: 10px; }
+#list { overflow-y: auto; flex: 1; padding-bottom: 12px; }
+#list h2 { position: sticky; top: 0; margin: 0; padding: 8px 12px 5px; background: var(--panel); font-size: 12px; font-weight: 600; color: var(--hot); }
+#list button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 5px 12px; }
+#list button:hover { background: #262a34; }
+#list button[aria-current=true] { background: #3a2a20; box-shadow: inset 3px 0 var(--hot); }
+#list small { color: var(--dim); white-space: nowrap; }
+main { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+#three, #media, #grid { position: absolute; inset: 0; }
+#three canvas { display: block; }
+#tools { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; background: #1c1f27e8; border: 1px solid var(--line); border-radius: 6px; }
+#anim { display: contents; }
+#seek { flex: 1; min-width: 120px; padding: 0; accent-color: var(--hot); }
+#clip { max-width: 220px; }
+#time { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 92px; }
+#status { position: absolute; top: 12px; left: 14px; color: var(--dim); pointer-events: none; text-shadow: 0 1px 2px #000; }
+#media { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; }
+#media video, #media img { max-width: 100%; max-height: calc(100% - 60px); min-width: min(100%, 640px); object-fit: contain; }
+#media img { image-rendering: pixelated; min-width: 0; background: repeating-conic-gradient(#2a2e38 0 25%, #20232b 0 50%) 0 0 / 20px 20px; }
+#media audio { width: min(100%, 560px); }
+#media p { margin: 0; font-size: 18px; }
+#grid { overflow-y: auto; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; align-content: start; }
+#grid button { padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+#grid img { width: 96px; height: 96px; object-fit: contain; image-rendering: pixelated; }
+#grid small { color: var(--dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) { body { grid-template: auto 34vh 1fr / 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } #media video { min-width: 0; } }
+</style>
+</head>
+<body>
+<header><h1>Ehrgeiz asset viewer</h1><nav role="tablist" aria-label="Asset types"></nav></header>
+<aside><input type="search" id="find" placeholder="Filter by name" aria-label="Filter by name"><div id="list"></div></aside>
+<main>
+  <div id="three" hidden>
+    <div id="status" role="status"></div>
+    <div id="tools">
+      <span id="anim"><select id="clip" aria-label="Animation"></select><button id="prev" aria-label="Previous animation">◀</button><button id="next" aria-label="Next animation">▶</button>
+      <button id="play">Pause</button><input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="Position in animation"><span id="time"></span>
+      <select id="speed" aria-label="Speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></span>
+      <label id="partsbox"><input type="checkbox" id="parts"> Alternate parts</label><label id="bonesbox"><input type="checkbox" id="bones"> Skeleton</label>
+      <label><input type="checkbox" id="wire"> Wireframe</label><button id="reset">Reset view</button><a id="file" download><button tabindex="-1">Download GLB</button></a>
+    </div>
+  </div>
+  <div id="media" hidden></div>
+  <div id="grid" hidden></div>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from './vendor/loaders/GLTFLoader.js';
+import { OrbitControls } from './vendor/controls/OrbitControls.js';
+
+const $ = id => document.getElementById(id);
+const TABS = { models: '3D models', arenas: 'Arenas', music: 'Music', sfx: 'SFX', vfx: 'VFX', images: 'Images', video: 'Video' };
+const { items } = await fetch('manifest.json').then(r => r.json());
+const groups = [...new Set(items.map(i => i.tab + i.group))];
+items.sort((a, b) => groups.indexOf(a.tab + a.group) - groups.indexOf(b.tab + b.group));
+let tab, current, shown = [];
+const size = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.ceil(b / 1e3) + ' kB';
+const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+
+// Lists
+
+for (const [key, label] of Object.entries(TABS)) {
+  const b = make('button', { onclick: () => openTab(key) }, label + ' ', make('small', { textContent: items.filter(i => i.tab === key).length }));
+  b.role = 'tab'; b.dataset.tab = key;
+  document.querySelector('nav').append(b);
+}
+
+function openTab(key, file) {
+  tab = key;
+  for (const b of document.querySelectorAll('nav button')) b.ariaSelected = b.dataset.tab === key;
+  $('find').value = '';
+  fill();
+  const first = shown.find(i => i.file === file) ?? shown[0];
+  if (key === 'images' && !file) { current = null; remember(); show('grid'); }
+  else if (first) open(first, false);
+}
+
+function fill() {
+  const word = $('find').value.toLowerCase();
+  shown = items.filter(i => i.tab === tab && (i.group + ' ' + i.name).toLowerCase().includes(word));
+  const list = [], grid = [];
+  let group;
+  for (const i of shown) {
+    if (i.group !== group) list.push(make('h2', { textContent: group = i.group }));
+    const b = make('button', { onclick: () => open(i, true) }, i.name, make('small', { textContent: i.info ?? size(i.bytes) }));
+    b.dataset.file = i.file;
+    list.push(b);
+    if (tab === 'images') grid.push(make('button', { onclick: () => open(i, true), title: i.name }, make('img', { src: i.file, loading: 'lazy', alt: '' }), make('small', { textContent: i.name })));
+  }
+  $('list').replaceChildren(...(list.length ? list : [make('h2', { textContent: 'Nothing matches the filter' })]));
+  $('grid').replaceChildren(...grid);
+  mark();
+}
+function mark() { for (const b of $('list').querySelectorAll('button')) b.ariaCurrent = b.dataset.file === current?.file; }
+$('find').oninput = () => { fill(); if (tab === 'images') show('grid'); };
+$('list').onkeydown = e => {
+  const all = [...$('list').querySelectorAll('button')], step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) { e.preventDefault(); all[all.indexOf(document.activeElement) + step]?.focus(); }
+};
+
+function show(id) {
+  for (const k of ['three', 'media', 'grid']) $(k).hidden = k !== id;
+  if (id !== 'media') $('media').replaceChildren();
+  if (id === 'three') resize();
+}
+const remember = () => history.replaceState(null, '', '#' + (current?.file ?? tab));
+
+function open(item, play) {
+  current = item;
+  mark(); remember();
+  $('list').querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+  if (item.file.endsWith('.glb')) { show('three'); load(item); return; }
+  show('media');
+  const type = item.file.split('.').pop();
+  let e;
+  if (type === 'png') e = make('img', { src: item.file, alt: item.name, onload() { const s = Math.max(1, Math.min(8, Math.floor(Math.min(innerWidth - 380, innerHeight - 200) / Math.max(this.naturalWidth, this.naturalHeight)))); this.style.width = this.naturalWidth * s + 'px'; } });
+  else {
+    e = make(type === 'mp4' ? 'video' : 'audio', { src: item.file, controls: true, autoplay: play });
+    // Music continues with the next track.
+    if (tab === 'music') e.onended = () => { const n = shown[shown.indexOf(item) + 1]; if (n) open(n, true); };
+  }
+  $('media').replaceChildren(e, make('p', { textContent: `${item.group}: ${item.name}` }));
+  if (tab === 'images') $('media').append(make('button', { textContent: 'Back to all images', onclick() { current = null; mark(); remember(); show('grid'); } }));
+}
+
+// 3D
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+$('three').prepend(renderer.domElement);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 2000), controls = new OrbitControls(camera, renderer.domElement);
+scene.background = new THREE.Color(0x39404d);
+const loader = new GLTFLoader(), timer = new THREE.Timer();
+let model, mixer, action, clips = [], extra = [], helper, home;
+
+function resize() {
+  const { clientWidth: w, clientHeight: h } = $('three');
+  if (!w || !h) return;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe($('three'));
+
+function clear() {
+  mixer?.stopAllAction();
+  if (helper) { scene.remove(helper); helper.dispose(); }
+  if (model) { scene.remove(model); model.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.map?.dispose(); o.material.dispose(); o.skeleton?.dispose(); } }); }
+  model = mixer = action = helper = null; clips = []; extra = [];
+}
+
+async function load(item) {
+  clear();
+  $('status').textContent = `Loading ${item.name}…`;
+  let gltf;
+  try { gltf = await loader.loadAsync(item.file); } catch (e) { $('status').textContent = `Cannot open ${item.file}: ${e.message}`; return; }
+  if (current !== item) return;
+  model = gltf.scene;
+  // The second scene lists parts the game shows only in some moves; the first scene has the skeleton they hang on.
+  const hidden = gltf.parser.json.scenes[1]?.nodes.slice(1) ?? [];
+  if (hidden.length) {
+    extra = [];
+    gltf.scenes[1].traverse(o => { if (o.isSkinnedMesh) extra.push(o); });
+    let skeleton; model.traverse(o => { skeleton ??= o.skeleton; });
+    for (const o of extra) { o.bind(skeleton, o.bindMatrix); model.add(o); o.visible = $('parts').checked; }
+  }
+  let triangles = 0;
+  model.traverse(o => { if (o.isMesh) { triangles += o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3; o.frustumCulled = false; o.material.wireframe = $('wire').checked; } });
+  scene.add(model);
+  clips = gltf.animations;
+  mixer = new THREE.AnimationMixer(model);
+  $('anim').hidden = !clips.length; $('anim').style.display = clips.length ? '' : 'none';
+  $('partsbox').hidden = !extra.length; $('bonesbox').hidden = !clips.length;
+  $('clip').replaceChildren(...clips.map((c, i) => make('option', { value: i, textContent: c.name })));
+  if (clips.length) { helper = new THREE.SkeletonHelper(model); helper.visible = $('bones').checked; scene.add(helper); start(0); mixer.update(0); }
+  $('status').textContent = `${item.name}: ${Math.round(triangles).toLocaleString('en')} triangles` + (clips.length ? `, ${clips.length} animations` : '');
+  $('file').href = item.file;
+  frame();
+}
+
+function start(i) {
+  mixer.stopAllAction();
+  $('clip').value = i;
+  action = mixer.clipAction(clips[i]); action.reset().play();
+}
+
+function frame() {
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  model.traverse(o => { if (!o.isMesh || !o.visible) return; if (o.isSkinnedMesh) o.computeBoundingBox(); else o.geometry.computeBoundingBox(); box.union((o.isSkinnedMesh ? o.boundingBox : o.geometry.boundingBox).clone().applyMatrix4(o.matrixWorld)); });
+  const sphere = box.getBoundingSphere(new THREE.Sphere()), r = Math.max(sphere.radius, 0.05);
+  camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
+  controls.target.copy(sphere.center);
+  camera.position.copy(sphere.center).add(new THREE.Vector3(0.5, 0.45, 1).normalize().multiplyScalar(r * (clips.length ? 3.4 : 2.6) / Math.min(1, camera.aspect)));
+  controls.update();
+}
+
+$('clip').onchange = e => start(+e.target.value);
+const skip = n => clips.length && start((+$('clip').value + n + clips.length) % clips.length);
+$('prev').onclick = () => skip(-1);
+$('next').onclick = () => skip(1);
+let paused = false;
+const pause = p => { paused = p; $('play').textContent = p ? 'Play' : 'Pause'; };
+$('play').onclick = () => pause(!paused);
+$('seek').oninput = e => { pause(true); if (action) { action.time = e.target.value * action.getClip().duration; mixer.update(0); } };
+$('parts').onchange = e => { for (const o of extra) o.visible = e.target.checked; };
+$('bones').onchange = e => { if (helper) helper.visible = e.target.checked; };
+$('wire').onchange = e => model?.traverse(o => { if (o.isMesh) o.material.wireframe = e.target.checked; });
+$('reset').onclick = () => model && frame();
+
+renderer.setAnimationLoop(() => {
+  timer.update();
+  if ($('three').hidden) return;
+  if (action) {
+    if (!paused) mixer.update(timer.getDelta() * $('speed').value);
+    const d = action.getClip().duration;
+    if (document.activeElement !== $('seek') || !paused) $('seek').value = d ? action.time / d : 0;
+    $('time').textContent = `${action.time.toFixed(2)} / ${d.toFixed(2)} s`;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+const wanted = decodeURIComponent(location.hash.slice(1)), item = items.find(i => i.file === wanted);
+openTab(item?.tab ?? (wanted in TABS ? wanted : 'models'), item?.file);
+</script>
+</body>
+</html>

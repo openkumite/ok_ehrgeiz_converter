@@ -1,0 +1,37 @@
+[package]
+name = "ok_ehrgeiz_converter"
+version = "0.1.0"
+edition = "2024"
+description = "Converts your own Ehrgeiz: God Bless the Ring disc (PlayStation, USA, SLUS-00809) into glTF fighters, monsters and arenas, Ogg, WAV, MP4 and PNG for OpenKumite, with a browser viewer"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+# the developer tool: the whole conversion, and a local server for its viewer (docs/converter.md)
+name = "ehrgeiz_convert"
+path = "src/main.rs"
+
+[dependencies]
+ok_converter_common = { git = "https://github.com/openkumite/ok_converter_common", branch = "main", default-features = false, features = ["disc", "psx"] }
+anyhow = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+png = "0.18"
+rayon = "1"
+
+[dev-dependencies]
+cargo-husky = { version = "1.5.0", default-features = false, features = ["user-hooks"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+# matrices are clearer by index
+needless_range_loop = "allow"
+
+[profile.release]
+debug = 1
+
+[profile.dev]
+opt-level = 2
