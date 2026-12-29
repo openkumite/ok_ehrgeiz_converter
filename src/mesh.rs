@@ -23,6 +23,8 @@ pub struct Mesh {
     pub bones: Vec<[i16; 3]>,
     pub joints: Vec<u8>,
     pub links: Vec<u8>,
+    /// Where a scene object's joints stand. Their corners are already moved there.
+    pub places: Vec<(u8, [i32; 3])>,
 }
 
 pub fn parse(d: &[u8], header: usize) -> Result<Mesh> {
@@ -35,6 +37,7 @@ pub fn parse(d: &[u8], header: usize) -> Result<Mesh> {
     let mut o = h + 16;
     let mut mesh = Mesh { parts: vec![(0, vec![])], ..Default::default() };
     let mut slots = [Corner::default(); 256];
+    let mut places: Vec<(u8, [i16; 9], [i32; 3])> = vec![];
     let (mut joint, mut part, mut part_end) = (0u8, 0usize, usize::MAX);
     let rgb = |at: usize| d.get(at..at + 3).map(|c| [c[0], c[1], c[2]]).context("mesh colour is out of range");
     loop {
@@ -79,6 +82,15 @@ pub fn parse(d: &[u8], header: usize) -> Result<Mesh> {
                                 .collect()
                         }
                         8 => mesh.joints = body.to_vec(),
+                        // Where a scene object's joints stand: a count, then number, rotation and place of each.
+                        14 if body.len() >= 8 && body.len() == 8 + 36 * u32le(body, 4) as usize => {
+                            let place = |e: &[u8; 36]| {
+                                let turn = std::array::from_fn(|i| i16le(e, 4 + i * 2));
+                                (e[0], turn, std::array::from_fn(|i| i32le(e, 24 + i * 4)))
+                            };
+                            places = body[8..].as_chunks::<36>().0.iter().map(place).collect();
+                            mesh.places = places.iter().map(|p| (p.0, p.2)).collect();
+                        }
                         15 => mesh.links = body.to_vec(),
                         _ => {}
                     }
@@ -104,6 +116,12 @@ pub fn parse(d: &[u8], header: usize) -> Result<Mesh> {
                     } else {
                         [0, 2, 4].map(|i| i16le(d, vtx + i))
                     };
+                    let pos = places.iter().find(|p| p.0 == joint).map_or(pos, |(_, turn, at)| {
+                        std::array::from_fn(|r| {
+                            let sum: i32 = (0..3).map(|c| i32::from(turn[r * 3 + c]) * i32::from(pos[c])).sum();
+                            ((sum >> 12) + at[r]) as i16
+                        })
+                    });
                     *s = Corner { pos, joint, rgb: [128; 3], uv: [0; 2] };
                     vtx += if op == -6 { 4 } else { 8 };
                     if op == 2 {

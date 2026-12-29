@@ -247,7 +247,7 @@ pub fn convert(ctx: &Ctx, data: &dyn DiscFile) -> Result<()> {
                 continue;
             }
             jobs.push((format!("arena {f}"), Box::new(move || {
-                let Some(g) = arena(all, f)? else { return Ok(vec![]) };
+                let Some(g) = arena(exe, all, id, f)? else { return Ok(vec![]) };
                 let path = format!("arenas/arena_{id:02}{suffix}.glb");
                 save(&path, &g)?;
                 Ok(vec![json!({"tab": "arenas", "group": "Fighting arenas", "name": format!("Arena {id:02}{suffix} {}", ARENAS.iter().find(|a| a.0 == id).map_or("", |a| a.1)).trim_end(), "file": path})])
@@ -461,8 +461,12 @@ fn sound_path(set: &str, bank: usize, s: &audio::Sound) -> String {
     format!("sfx/{set}_{:02}/{:02}_{:03}_{}.wav", bank + 1, s.program, s.note, s.rate)
 }
 
-fn arena(all: &[Vec<u8>], f: usize) -> Result<Option<Vec<u8>>> {
+/// Which entry of the table of arena animations an arena number has.
+const ARENA_SLOTS: u32 = 0x800e_a9e4;
+
+fn arena(exe: &Exe, all: &[Vec<u8>], id: usize, f: usize) -> Result<Option<Vec<u8>>> {
     let mut v = Vram::new();
+    v.live = vram::live(&all[333], exe.at(ARENA_SLOTS)[id].into())?;
     // Arena 334 borrows textures from the common set.
     if f == 334 {
         load_tims(&all[367], &mut v)?;
