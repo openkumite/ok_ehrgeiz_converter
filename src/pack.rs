@@ -7,8 +7,8 @@ pub struct Wanted<'a> {
     /// A motion of a fighter: the game's character number (0-17) and the clip's name, such as "Move 012", "Extra 001"
     /// or "Shared 006".
     pub clip: &'a (dyn Fn(usize, &str) -> bool + Sync),
-    /// A file, by its path: the fighters, the arenas, `music/NAME_CHANNEL.flac`, and the sounds and pictures of the
-    /// fighting mode.
+    /// A file, by its path: the fighters, the arenas, `music/NAME_CHANNEL.flac`, and the sounds of the fighting mode,
+    /// the pictures of that mode and the title, and `images/portrait_NN.png` by character number.
     pub file: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
@@ -19,6 +19,9 @@ pub fn pack(ctx: &Ctx, data: &dyn DiscFile, want: &Wanted) -> Result<()> {
     let exe = &Exe::new(disc.read("EZ00.EXE")?)?;
     let bin = &disc.read("ALLBIN.BIN")?;
     let all = &archive(exe, 0x800e_5b98, 576, bin)?;
+    // The title's archive has no known table: these are the sectors where its fonts and panels begin.
+    let top_bin = &disc.read("TOPBIN.BIN")?;
+    let top = [154, 171, 340, 347, 408, 475].map(|i| ("title", i, top_bin.get(i * 2048..).unwrap_or_default()));
     let tables = &motion::Tables::new(exe);
     let disc = &disc;
     type Job<'a> = (String, Box<dyn Fn() -> Result<()> + Send + Sync + 'a>);
@@ -44,36 +47,41 @@ pub fn pack(ctx: &Ctx, data: &dyn DiscFile, want: &Wanted) -> Result<()> {
             ));
         }
     }
-    for id in 0..23 {
-        let path = format!("arenas/arena_{id:02}.glb");
-        let f = u32le(exe.at(ARENA_FILES), id * 4) as usize;
-        if (334..370).contains(&f) && (want.file)(&path) {
-            jobs.push((
-                path.clone(),
-                Box::new(move || ctx.out.write(&path, &arena(all, f)?.context("the arena is empty")?)),
-            ));
+    for (list, suffix) in [(ARENA_FILES, ""), (ARENA_FILES + 23 * 4, "b")] {
+        for id in 0..23 {
+            let path = format!("arenas/arena_{id:02}{suffix}.glb");
+            let f = u32le(exe.at(list), id * 4) as usize;
+            if (334..370).contains(&f) && (want.file)(&path) {
+                jobs.push((
+                    path.clone(),
+                    Box::new(move || ctx.out.write(&path, &arena(exe, all, id, f)?.context("the arena is empty")?)),
+                ));
+            }
         }
     }
     jobs.push((
         "sounds".into(),
         Box::new(move || {
-            for (n, (_, sounds)) in audio::banks(bin).into_iter().enumerate() {
-                for s in sounds? {
-                    let path = sound_path("fight", n, &s);
-                    if (want.file)(&path) {
-                        ctx.out.write(&path, &audio::wav(&s))?;
+            for (set, bin) in [("fight", bin), ("title", top_bin)] {
+                for (n, (_, sounds)) in audio::banks(bin).into_iter().enumerate() {
+                    for s in sounds? {
+                        let path = sound_path(set, n, &s);
+                        if (want.file)(&path) {
+                            ctx.out.write(&path, &audio::wav(&s))?;
+                        }
                     }
                 }
             }
             Ok(())
         }),
     ));
-    for (i, d) in all.iter().enumerate().filter(|(i, _)| fight_bundle(*i)) {
+    let bundles = all.iter().enumerate().filter(|(i, _)| fight_bundle(*i)).map(|(i, d)| ("fight", i, &d[..]));
+    for (set, i, d) in bundles.chain(top) {
         jobs.push((
-            format!("pictures of file {i}"),
+            format!("pictures of {set} file {i}"),
             Box::new(move || {
                 let (mut v, mut found) = (Vram::new(), bundle::Found::default());
-                bundle::walk(d, &format!("fight_{i:03}"), &mut v, &mut found);
+                bundle::walk(d, &format!("{set}_{i:03}"), &mut v, &mut found);
                 for (name, image) in &found.images {
                     let path = format!("images/{name}.png");
                     if (want.file)(&path) {
@@ -83,6 +91,15 @@ pub fn pack(ctx: &Ctx, data: &dyn DiscFile, want: &Wanted) -> Result<()> {
                 Ok(())
             }),
         ));
+    }
+    for c in 0..18 {
+        let path = format!("images/portrait_{c:02}.png");
+        if (want.file)(&path) {
+            jobs.push((
+                path.clone(),
+                Box::new(move || ctx.out.write(&path, &bundle::portrait(exe, &all[514], c)?.image(0).png()?)),
+            ));
+        }
     }
     for (file, &(lba, size)) in disc.files.iter().filter(|_| data.whole_sectors()) {
         let Some(stem) = file.strip_suffix(".XA") else { continue };

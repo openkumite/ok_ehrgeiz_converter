@@ -1,5 +1,6 @@
 //! Finds pictures and small models in the game's nested, mostly undocumented bundles.
 use crate::{disc::*, scene::plain, vram::*};
+use anyhow::{Context, Result};
 
 #[derive(Default)]
 pub struct Found {
@@ -71,6 +72,23 @@ fn sprites(d: &[u8], vram: &Vram) -> Option<Vec<Image>> {
         }
     }
     Some(out).filter(|o| !o.is_empty())
+}
+
+/// The big picture of a fighter in the selection: pairs of runs, `a, lengths, b` with the nibbles of b and of the second
+/// length shared between the last two bytes, that unpack to a TIM.
+pub fn portrait(exe: &Exe, d: &[u8], character: usize) -> Result<Tim> {
+    const PLACES: u32 = 0x8001_3c14;
+    const SIZE: usize = 0x220 + 128 * 220;
+    let start = u32le(exe.at(PLACES), character * 4) as usize;
+    let mut out = Vec::with_capacity(SIZE + 16);
+    for &[a, n, m] in d.get(start..).context("portrait is out of range")?.as_chunks::<3>().0 {
+        if out.len() >= SIZE {
+            break;
+        }
+        out.extend(std::iter::repeat_n(a, usize::from(n & 15)));
+        out.extend(std::iter::repeat_n(n & 0xf0 | m >> 4, usize::from(m & 15)));
+    }
+    Tim::parse(&out).context("bad portrait")
 }
 
 /// Collects everything recognisable in `d`, loading textures into `vram` for the meshes found with them.

@@ -69,7 +69,7 @@ pub struct Glb {
     meshes: Vec<Value>,
     images: Vec<Value>,
     textures: Vec<Value>,
-    materials: Vec<Value>,
+    pub materials: Vec<Value>,
     pub skins: Vec<Value>,
     animations: Vec<Value>,
     times: HashMap<Vec<u16>, usize>,
@@ -141,8 +141,9 @@ impl Glb {
                         uv.extend(t.iter().flat_map(|v| v.to_le_bytes()));
                         // The console multiplies stored colours by c/128 without gamma; glTF multiplies linear light. Untextured faces show c/255 directly.
                         let full = if f.tex.is_some() { 128.0 } else { 255.0 };
-                        col.extend(c.rgb.map(|v| ((v as f32 / full).min(1.0).powf(2.2) * 255.0).round() as u8));
-                        col.push(255);
+                        // The arenas' lights reach beyond the texture's own brightness.
+                        let [r, g, b] = c.rgb.map(|v| (v as f32 / full).powf(2.2));
+                        col.extend([r, g, b, 1.0].iter().flat_map(|v| v.to_le_bytes()));
                         joints.extend([j, 0, 0, 0]);
                         next
                     })
@@ -163,7 +164,7 @@ impl Glb {
         let v = self.view(&uv, Some(34962));
         attributes["TEXCOORD_0"] = json!(self.accessor(v, 5126, "VEC2", n, json!({})));
         let v = self.view(&col, Some(34962));
-        attributes["COLOR_0"] = json!(self.accessor(v, 5121, "VEC4", n, json!({"normalized": true})));
+        attributes["COLOR_0"] = json!(self.accessor(v, 5126, "VEC4", n, json!({})));
         if skinned {
             let v = self.view(&joints, Some(34962));
             attributes["JOINTS_0"] = json!(self.accessor(v, 5121, "VEC4", n, json!({})));

@@ -13,7 +13,7 @@ ehrgeiz_convert serve [assets_ehrgeiz] [8080]        # the viewer on http://127.
 | `models/weapons/`, `models/quest_weapons/` | the fighters' projectiles and props; the quest's weapons and shields |
 | `models/quest/NNN_NAME.glb` | the quest's hero, people and monsters with their motions |
 | `models/minigames/` | the objects of the beach and panel games |
-| `arenas/arena_NN[b].glb` | the fighting arenas; `b`: the variant of the other game modes |
+| `arenas/arena_NN[b].glb` | the fighting arenas; `b`: the variant of all modes but the arcade. Colors above 1 are lights |
 | `arenas/quest_NN.glb` | the pieces of a quest map, side by side: the game joins them at random |
 | `music/FILE_CHANNEL.ogg` | Opus, a file per XA channel, its trailing silence cut |
 | `sfx/SET_BANK/PROGRAM_NOTE_RATE.wav` | each sound at the rate the game plays it at |
@@ -59,6 +59,10 @@ on one thread too, so it works under WASI. The movies are not part of it.
 - Matched by hand, as no table was found: the quest's monsters and their motions, the quest weapons and their textures,
   ten arena names.
 - The textures of the unnamed beast's second costume are not on the disc, so it is skipped.
+- An arena's changing textures have materials of their own, named by kind and pace from the disc's table: `scroll N`, the
+  rows go down by N/16 a frame; `ramp N`, the palette goes from black to full (N of 256 and more) or back in N % 256
+  frames; `pulse N`, it darkens to N / 256 sixteenths and back in N % 256 frames; `blink N`, its colours change places
+  every N frames. An arena's joints have nodes `objectNN.JOINT`; how the game moves them is in its program, not here.
 - Arena files 335, 337 and 351 have no textures and 352 and 353 look unfinished: they are left out.
 - About 100 small models without a texture in their file are skipped (most are copies of the fighters for the minigames).
 - One sequenced tune (SEQ) is not converted.
